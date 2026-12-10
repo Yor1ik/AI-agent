@@ -5,7 +5,8 @@ compatibility_date = "2026-07-30"
 [vars]
 ENVIRONMENT = "production"
 LOCAL_DEV = "false"
-SEARCH_ENABLED = "true"
+# Enable only after confirming that production web search costs are acceptable.
+SEARCH_ENABLED = "false"
 
 [[d1_databases]]
 binding = "DB"

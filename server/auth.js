@@ -9,7 +9,13 @@ export async function authorize(request, env, keyResolver) {
     ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
   )
     return { ownerId: "local-owner" };
-  if (!env.ACCESS_ISSUER || !env.ACCESS_AUDIENCE || !env.ALLOWED_EMAIL)
+  const allowedEmails = new Set(
+    (env.ALLOWED_EMAILS ?? env.ALLOWED_EMAIL ?? "")
+      .split(",")
+      .map((email) => email.trim().toLowerCase())
+      .filter((email) => /^[^\s@]+@[^\s@]+$/.test(email)),
+  );
+  if (!env.ACCESS_ISSUER || !env.ACCESS_AUDIENCE || !allowedEmails.size)
     throw new AppError("AUTH_CONFIG", "접근 인증 설정이 필요합니다.", 503);
   const issuer = env.ACCESS_ISSUER.replace(/\/$/, "");
   if (!/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer))
@@ -20,7 +26,7 @@ export async function authorize(request, env, keyResolver) {
     );
   const token = request.headers.get("Cf-Access-Jwt-Assertion");
   if (!token)
-    throw new AppError("UNAUTHORIZED", "본인 계정으로 로그인해 주세요.", 401);
+    throw new AppError("UNAUTHORIZED", "초대받은 계정으로 로그인해 주세요.", 401);
   try {
     if (!keyResolver) {
       if (!resolvers.has(issuer))
@@ -38,14 +44,14 @@ export async function authorize(request, env, keyResolver) {
     });
     if (
       typeof payload.email !== "string" ||
-      payload.email.toLowerCase() !== env.ALLOWED_EMAIL.trim().toLowerCase()
+      !allowedEmails.has(payload.email.toLowerCase())
     )
       throw Error("owner");
     return { ownerId: payload.email.toLowerCase() };
   } catch {
     throw new AppError(
       "UNAUTHORIZED",
-      "본인 계정으로 다시 로그인해 주세요.",
+      "초대받은 계정으로 다시 로그인해 주세요.",
       401,
     );
   }

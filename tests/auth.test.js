@@ -30,6 +30,23 @@ describe("remote authorization", () => {
     expect((await authorize(req(await token()), env, resolver)).ownerId).toBe(
       "owner@example.test",
     ));
+  it("gives each invited account a separate owner and rejects accounts outside the list", async () => {
+    const shared = {
+      ...env,
+      ALLOWED_EMAILS: "  USER1@example.test, user2@example.test ",
+    };
+    for (const email of ["user1@example.test", "user2@example.test"]) {
+      await expect(
+        authorize(req(await token({ email })), shared, resolver),
+      ).resolves.toEqual({ ownerId: email });
+    }
+    await expect(
+      authorize(req(await token()), shared, resolver),
+    ).rejects.toMatchObject({ status: 401 });
+    await expect(
+      authorize(req(await token()), { ...shared, ALLOWED_EMAILS: " " }, resolver),
+    ).rejects.toMatchObject({ status: 503 });
+  });
   it("rejects missing configuration and token", async () => {
     await expect(authorize(req(), {})).rejects.toMatchObject({ status: 503 });
     await expect(authorize(req(), env, resolver)).rejects.toMatchObject({
