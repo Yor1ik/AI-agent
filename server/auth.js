@@ -1,6 +1,36 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { AppError } from "./errors.js";
 const resolvers = new Map();
+const guestCookie = "__Host-socratic-guest";
+const hex = (bytes) =>
+  Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+async function authorizeGuest(request, url) {
+  const cookie = request.headers.get("Cookie") ?? "";
+  const prefix = `${guestCookie}=`;
+  let token = cookie
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(prefix))
+    ?.slice(prefix.length);
+  let setCookie;
+  if (!/^[a-f0-9]{64}$/.test(token ?? "")) {
+    if (request.method !== "GET" || !/^\/api\/config\/?$/.test(url.pathname))
+      throw new AppError("GUEST_SESSION", "페이지를 새로고침해 주세요.", 401);
+    token = hex(crypto.getRandomValues(new Uint8Array(32)));
+    setCookie = `${prefix}${token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=31536000`;
+  }
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(token),
+  );
+  return {
+    ownerId: `guest:${hex(new Uint8Array(digest))}`,
+    guest: true,
+    setCookie,
+  };
+}
+
 export async function authorize(request, env, keyResolver) {
   const url = new URL(request.url);
   if (
@@ -9,6 +39,8 @@ export async function authorize(request, env, keyResolver) {
     ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
   )
     return { ownerId: "local-owner" };
+  if (url.protocol === "https:" && url.hostname === env.PUBLIC_PREVIEW_HOST)
+    return authorizeGuest(request, url);
   const allowedEmails = new Set(
     (env.ALLOWED_EMAILS ?? env.ALLOWED_EMAIL ?? "")
       .split(",")
@@ -26,7 +58,11 @@ export async function authorize(request, env, keyResolver) {
     );
   const token = request.headers.get("Cf-Access-Jwt-Assertion");
   if (!token)
-    throw new AppError("UNAUTHORIZED", "초대받은 계정으로 로그인해 주세요.", 401);
+    throw new AppError(
+      "UNAUTHORIZED",
+      "초대받은 계정으로 로그인해 주세요.",
+      401,
+    );
   try {
     if (!keyResolver) {
       if (!resolvers.has(issuer))

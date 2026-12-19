@@ -84,7 +84,8 @@ export default function App() {
     let alive = true;
     (async () => {
       try {
-        const [c, list] = await Promise.all([api("/config"), api("/sessions")]);
+        const c = await api("/config");
+        const list = await api("/sessions");
         if (!alive) return;
         setConfig(c);
         setSessions(list);
@@ -505,8 +506,10 @@ export default function App() {
         >
           <div className="settings-body">
             <p>
-              대화와 탐색 기록은 나의 데이터베이스에 저장됩니다. 대화를 삭제하면
-              관련 기록도 삭제됩니다.
+              {config?.guest
+                ? "대화와 탐색 기록은 이 브라우저에 연결됩니다. 쿠키를 지우거나 다른 브라우저를 사용하면 이전 기록을 다시 열 수 없습니다."
+                : "대화와 탐색 기록은 나의 데이터베이스에 저장됩니다."}{" "}
+              대화를 삭제하면 관련 기록도 삭제됩니다.
             </p>
             <p>
               응답을 만들 때 대화가 OpenRouter와 선택한 모델 제공업체에

@@ -48,6 +48,7 @@ export async function handleApi(request, env, options = {}) {
       db: env.DB,
       env,
       ownerId: auth.ownerId,
+      guest: auth.guest,
       fetchImpl: options.fetchImpl ?? fetch,
       now: () => new Date().toISOString(),
     };
@@ -57,14 +58,18 @@ export async function handleApi(request, env, options = {}) {
         .filter(Boolean)
         .map(decodeURIComponent),
       method = request.method;
-    if (parts[0] === "config" && method === "GET")
-      return json({
+    if (parts[0] === "config" && method === "GET") {
+      const response = json({
         model: env.LLM_MODEL ?? null,
         modelConfigured: !!env.LLM_MODEL,
         keyConfigured: !!env.OPENROUTER_API_KEY,
         searchEnabled: env.SEARCH_ENABLED === "true",
         local: env.ENVIRONMENT === "local",
+        guest: !!auth.guest,
       });
+      if (auth.setCookie) response.headers.append("Set-Cookie", auth.setCookie);
+      return response;
+    }
     if (!ctx.db)
       throw new AppError("DB_CONFIG", "D1 DB 바인딩을 설정해 주세요.", 503);
     const data = ["POST", "PUT", "PATCH", "DELETE"].includes(method)

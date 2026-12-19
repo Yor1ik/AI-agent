@@ -41,3 +41,58 @@ it("rejects unauthenticated remote API before reading D1", async () => {
   expect(r.status).toBe(503);
   expect((await r.json()).error.code).toBe("AUTH_CONFIG");
 });
+it("keeps public preview guests and existing account data separate", async () => {
+  const host = "preview.example.pages.dev";
+  const origin = `https://${host}`;
+  const env = { PUBLIC_PREVIEW_HOST: host, DB: f.ctx.db };
+  const visit = (path, { cookie, method = "GET" } = {}) =>
+    handleApi(
+      new Request(`${origin}/api${path}`, {
+        method,
+        headers: {
+          origin,
+          ...(cookie ? { cookie } : {}),
+          "content-type": "application/json",
+        },
+        ...(method === "POST" ? { body: "{}" } : {}),
+      }),
+      env,
+    );
+  const init = await visit("/config");
+  expect((await init.json()).guest).toBe(true);
+  const setCookie = init.headers.get("Set-Cookie");
+  expect(setCookie).toMatch(
+    /^__Host-socratic-guest=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Lax/,
+  );
+  const cookie = setCookie.split(";")[0];
+  const secondCookie = (await visit("/config")).headers
+    .get("Set-Cookie")
+    .split(";")[0];
+
+  const privateResponse = await handleApi(request("/sessions", "POST", {}), {
+    ...local,
+    DB: f.ctx.db,
+  });
+  const privateId = (await privateResponse.json()).id;
+  const created = await visit("/sessions", { cookie, method: "POST" });
+  expect(created.status).toBe(201);
+  const id = (await created.json()).id;
+  expect(
+    (await (await visit("/sessions", { cookie })).json()).map((s) => s.id),
+  ).toEqual([id]);
+  expect(
+    await (await visit("/sessions", { cookie: secondCookie })).json(),
+  ).toEqual([]);
+  expect(
+    (await visit(`/sessions/${id}`, { cookie: secondCookie })).status,
+  ).toBe(404);
+  expect((await visit(`/sessions/${privateId}`, { cookie })).status).toBe(404);
+  expect((await visit("/sessions", { method: "POST" })).status).toBe(401);
+  const otherHost = await handleApi(
+    new Request("https://other.pages.dev/api/config", {
+      headers: { cookie },
+    }),
+    env,
+  );
+  expect(otherHost.status).toBe(503);
+});

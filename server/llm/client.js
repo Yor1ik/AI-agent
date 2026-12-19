@@ -201,7 +201,7 @@ export async function getUsage(ctx) {
           .first()
       ).n
     : 0;
-  if (!ctx.env.OPENROUTER_API_KEY)
+  if (ctx.guest || !ctx.env.OPENROUTER_API_KEY)
     return { appAttempts, providerRemainingCalls: null, creditRemaining: null };
   try {
     const r = await (ctx.fetchImpl ?? fetch)(`${base}/key`, {
