@@ -72,11 +72,24 @@ it("withholds a policy conclusion when a cited original policy is missing", asyn
     const payload = JSON.parse(options.body);
     if (++calls === 1)
       return response({
-        questions: ["도서관 대출 정책에서 연체료 예외는 무엇인가요?"],
+        questions: [
+          "도서관 대출 건수는 어떻게 달라졌나요?",
+          "도서관 대출 정책에서 연체료 예외는 무엇인가요?",
+        ],
       });
-    expect(JSON.parse(payload.messages.at(-1).content).policyTextRequired).toBe(
-      true,
-    );
+    const scope = JSON.parse(payload.messages.at(-1).content);
+    expect(scope.declaration).toBeUndefined();
+    if (calls === 2) {
+      expect(scope).toEqual({
+        question: "도서관 대출 건수는 어떻게 달라졌나요?",
+        policyTextRequired: false,
+      });
+      return response(
+        { answer: "대출 건수 자료", uncertainties: [] },
+        citations,
+      );
+    }
+    expect(scope.policyTextRequired).toBe(true);
     return response(
       {
         answer: "청소년은 반드시 면제됩니다.",
@@ -102,8 +115,11 @@ it("withholds a policy conclusion when a cited original policy is missing", asyn
   run = await advanceResearch(f.ctx, run.id, {
     expectedRevision: run.revision,
   });
-  expect(run.steps[0].result).toContain("공식 정책 원문을 확인하지 못했습니다");
-  expect(run.steps[0].result).not.toContain("면제됩니다");
+  run = await advanceResearch(f.ctx, run.id, {
+    expectedRevision: run.revision,
+  });
+  expect(run.steps[1].result).toContain("공식 정책 원문을 확인하지 못했습니다");
+  expect(run.steps[1].result).not.toContain("면제됩니다");
 });
 it("uses the dialogue to interview the user and researches only after problem confirmation", async () => {
   const inputs = [];

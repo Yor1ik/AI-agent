@@ -335,6 +335,9 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
     }
     if (kind === "research") {
       const policyTextRequired = asksForPolicyText(step.question);
+      const hasSeparateEvidenceScopes = current.steps.some(
+        ({ question }) => asksForPolicyText(question) !== policyTextRequired,
+      );
       const { content, sources } = await complete(llmCtx, {
         purpose: "research",
         messages: [
@@ -342,7 +345,7 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
           {
             role: "user",
             content: JSON.stringify({
-              ...getScope(r),
+              ...(hasSeparateEvidenceScopes ? {} : getScope(r)),
               question: step.question,
               policyTextRequired,
             }),
