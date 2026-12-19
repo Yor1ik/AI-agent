@@ -2,6 +2,7 @@ import { it, expect } from "vitest";
 import { complete, getUsage } from "../server/llm/client.js";
 import { dialogueOutput } from "../server/schemas.js";
 import { response } from "./helpers.js";
+import { extractSources } from "../server/llm/search.js";
 const ctx = (fetchImpl) => ({
   env: {
     OPENROUTER_API_KEY: "test-key",
@@ -9,6 +10,17 @@ const ctx = (fetchImpl) => ({
     SEARCH_ENABLED: "true",
   },
   fetchImpl,
+});
+it("uses a single citation for the same titled paper and strips share tokens", () => {
+  const title =
+    "The Effects of School Phone Bans: National Evidence from Lockable Pouches";
+  const annotations = [
+    { title, url: "https://example.org/article?edition=2&casa_token=private" },
+    { title, url: "https://example.net/working-paper" },
+  ].map((url_citation) => ({ type: "url_citation", url_citation }));
+  expect(extractSources({ annotations }).map((source) => source.url)).toEqual([
+    "https://example.org/article?edition=2",
+  ]);
 });
 it("uses fixed model and keeps search opt-in", async () => {
   let payload;

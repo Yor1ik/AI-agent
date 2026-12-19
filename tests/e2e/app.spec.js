@@ -295,7 +295,11 @@ test("an interview survives reload and the confirmed problem drives research", a
   ).toBeVisible();
   await page.getByRole("button", { name: "자료 조사 시작" }).click();
   await expect(page.getByRole("heading", { name: "탐색 결과" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "공식 자료" })).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "탐색 결과" })
+      .getByRole("link", { name: "공식 자료" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "문답으로 돌아가기" }).click();
   await expect(page.getByLabel("내 생각 입력")).toBeVisible();
 });

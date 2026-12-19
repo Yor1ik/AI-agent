@@ -13,6 +13,8 @@ import {
 import { getSession, insertMessage } from "./sessions.js";
 import { AppError, conflict } from "./errors.js";
 import { complete } from "./llm/client.js";
+import { reviewInterview } from "./llm/research-interview.js";
+import { sourceUrl, uniqueSources } from "./llm/search.js";
 import {
   decomposePrompt,
   researchInterviewPrompt,
@@ -115,6 +117,11 @@ const getScope = (run) => ({
   declaration: run.declaration,
   ...(run.problem ? { confirmedProblem: run.problem } : {}),
 });
+const policySourceMissing =
+  "예외나 의무를 직접 명시한 공식 정책 원문을 확인하지 못했습니다.";
+const asksForPolicyText = (question) =>
+  /예외|허용 조건|금지 조건|준수|의무|조항/.test(question) &&
+  /정책|규칙|규정|법률|법령|지침|가이드라인/.test(question);
 
 export async function interviewResearch(
   ctx,
@@ -128,13 +135,19 @@ export async function interviewResearch(
     run.active_token
   )
     throw conflict();
-  const { turns } = JSON.parse(run.interview);
+  const { turns, problem: previousDraft } = JSON.parse(run.interview);
   const last = turns.at(-1);
   if ((!last && answer) || (last && (last.answer || !answer)))
     throw new AppError("VALIDATION", "인터뷰 질문에 먼저 답해 주세요.");
   if (last) last.answer = answer;
 
   const session = await getSession(ctx, run.session_id);
+  const dialogue = session.messages
+    .filter(
+      ({ mode, position }) =>
+        mode === "dialogue" && position <= run.base_position,
+    )
+    .map(({ role, content }) => ({ role, content }));
   const token = id();
   const claim = await stmt(
     ctx,
@@ -157,32 +170,33 @@ export async function interviewResearch(
             role: "user",
             content: JSON.stringify({
               declaration: run.declaration,
-              dialogue: session.messages
-                .filter(
-                  (message) =>
-                    message.mode === "dialogue" &&
-                    message.position <= run.base_position,
-                )
-                .map(({ role, content }) => ({ role, content })),
+              dialogue,
+              previousDraft,
               interview: turns,
             }),
           },
         ],
       },
     );
-    const question = content.question;
-    if ((question && !/^[^?\r\n]+\?$/.test(question)) || (!last && !question))
+    const { question, problem } = reviewInterview({
+      candidate: content,
+      declaration: run.declaration,
+      previousDraft,
+      dialogue,
+      turns,
+      answer,
+    });
+    if (!last && !question)
       throw new AppError(
         "LLM_FORMAT",
         "인터뷰 질문 하나를 준비하지 못했습니다. 다시 시도할 수 있습니다.",
         502,
       );
-    if (question && !turns.some((turn) => turn.question === question))
-      turns.push({ question, answer: null });
+    if (question) turns.push({ question, answer: null });
     const saved = await stmt(
       ctx,
       "UPDATE research_runs SET interview=?,active_token=NULL,revision=revision+1 WHERE id=? AND active_token=? AND revision=?",
-      JSON.stringify({ turns, problem: content.problem }),
+      JSON.stringify({ turns, problem }),
       rid,
       token,
       expectedRevision + 1,
@@ -320,6 +334,7 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
       return await finish(ctx, r, token, claimedRevision, () => [], "ready");
     }
     if (kind === "research") {
+      const policyTextRequired = asksForPolicyText(step.question);
       const { content, sources } = await complete(llmCtx, {
         purpose: "research",
         messages: [
@@ -329,12 +344,36 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
             content: JSON.stringify({
               ...getScope(r),
               question: step.question,
+              policyTextRequired,
             }),
           },
         ],
         schema: researchOutput,
         search: true,
       });
+      const evidence = policyTextRequired
+        ? (content.policyEvidence ?? []).flatMap(({ url, excerpt }) => {
+            const source = sources.find(
+              (s) => sourceUrl(s.url) === sourceUrl(url),
+            );
+            if (!source || excerpt.trim().length < 12) return [];
+            const { hostname, pathname } = new URL(source.url);
+            const policyDocument =
+              /(?:^|\.)(?:gov|gov\.uk|gov\.au|go\.kr|gc\.ca)$/.test(hostname) ||
+              /(?:policy|policies|guidance|regulation|handbook|지침|규정|조례)/i.test(
+                `${source.title} ${pathname}`,
+              );
+            return policyDocument ? [{ source, excerpt }] : [];
+          })
+        : [];
+      const missingPolicy = policyTextRequired && !evidence.length;
+      const answer = missingPolicy ? policySourceMissing : content.answer;
+      const savedSources = evidence.length
+        ? uniqueSources(evidence.map(({ source }) => source))
+        : sources;
+      const uncertainties = missingPolicy
+        ? [...new Set([...content.uncertainties, policySourceMissing])]
+        : content.uncertainties;
       return await finish(
         ctx,
         r,
@@ -351,14 +390,14 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
             ctx,
             `INSERT INTO sources (id,step_id,title,url) SELECT json_extract(value,'$.id'),?,json_extract(value,'$.title'),json_extract(value,'$.url') FROM json_each(?) WHERE ${runGate}`,
             step.id,
-            JSON.stringify(sources),
+            JSON.stringify(savedSources),
             ...a,
           ),
           stmt(
             ctx,
             `UPDATE research_steps SET status='completed',result=?,uncertainties=?,error=NULL WHERE id=? AND ${runGate}`,
-            content.answer,
-            JSON.stringify(content.uncertainties),
+            answer,
+            JSON.stringify(uncertainties),
             step.id,
             ...a,
           ),
@@ -387,7 +426,9 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
       ],
       schema: synthesisOutput,
     });
-    const valid = new Set(successes.flatMap((s) => s.sources.map((x) => x.id)));
+    const valid = new Map(
+      successes.flatMap((s) => s.sources.map((x) => [x.id, x])),
+    );
     if (
       !content.sourceIds.length ||
       content.sourceIds.some((sid) => !valid.has(sid))
@@ -404,7 +445,24 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
       claimedRevision,
       () => [],
       successes.length === current.steps.length ? "completed" : "partial",
-      { result: content },
+      {
+        result: {
+          ...content,
+          sourceIds: uniqueSources(
+            content.sourceIds.map((id) => valid.get(id)),
+          ).map(({ id }) => id),
+          uncertainties: [
+            ...new Set([
+              ...content.uncertainties,
+              ...current.steps.flatMap((s) =>
+                s.uncertainties.includes(policySourceMissing)
+                  ? [policySourceMissing]
+                  : [],
+              ),
+            ]),
+          ],
+        },
+      },
     );
   } catch (e) {
     if (e.status === 409 && e.code === "CONFLICT") throw e;

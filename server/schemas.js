@@ -16,6 +16,9 @@ export const interviewOutput = z.object({
 export const researchOutput = z.object({
   answer: text,
   uncertainties: z.array(z.string()).default([]),
+  policyEvidence: z
+    .array(z.object({ url: z.string(), excerpt: text }))
+    .optional(),
 });
 export const synthesisOutput = z.object({
   answer: text,

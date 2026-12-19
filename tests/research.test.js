@@ -1,5 +1,6 @@
 import { it, expect, beforeEach, afterEach } from "vitest";
 import { fixture, response } from "./helpers.js";
+import { reviewInterview } from "../server/llm/research-interview.js";
 import { appendMessage, createSession } from "../server/sessions.js";
 import {
   createResearch,
@@ -29,6 +30,81 @@ const citations = [
     url_citation: { url: "https://example.org/source", title: "공식 자료" },
   },
 ];
+it("moves beyond a reworded dialogue question and retains the user's new scope", () => {
+  const declaration =
+    "수업 중 스마트폰을 전면 금지하면 모든 중학생의 학습 성과가 좋아진다고 생각해요.";
+  const priorDraft = "중학생 스마트폰 사용 제한의 학업 성과 근거 조사";
+  const dialogue = [
+    {
+      role: "assistant",
+      content:
+        "그 학생들의 집중력 변화가 스마트폰 부재 때문이라고 판단한 구체적인 관찰 근거는 무엇이었나요?",
+    },
+  ];
+  const question =
+    "스마트폰 부재가 집중력 향상에 기여했다고 판단한 구체적인 관찰 근거는 무엇이었나요?";
+  const first = reviewInterview({
+    candidate: { problem: priorDraft, question },
+    declaration,
+    dialogue,
+    turns: [],
+  });
+  expect(first.question).toBe(
+    "조사 결과에서 어떤 점을 확인할 수 있으면 도움이 될까요?",
+  );
+  const answer =
+    "시험 성적을 기준으로 보고, 번역 지원 예외가 있는지 조사하고 싶어요.";
+  const next = reviewInterview({
+    candidate: { problem: declaration, question: first.question },
+    declaration,
+    previousDraft: first.problem,
+    dialogue,
+    turns: [{ question: first.question, answer }],
+    answer,
+  });
+  expect(next.question).toBeNull();
+  expect(next.problem).toContain(priorDraft);
+  expect(next.problem).toContain(answer);
+});
+it("withholds a policy conclusion when a cited original policy is missing", async () => {
+  let calls = 0;
+  f.ctx.fetchImpl = async (_url, options) => {
+    const payload = JSON.parse(options.body);
+    if (++calls === 1)
+      return response({
+        questions: ["도서관 대출 정책에서 연체료 예외는 무엇인가요?"],
+      });
+    expect(JSON.parse(payload.messages.at(-1).content).policyTextRequired).toBe(
+      true,
+    );
+    return response(
+      {
+        answer: "청소년은 반드시 면제됩니다.",
+        uncertainties: [],
+        policyEvidence: [
+          {
+            url: "https://other.example/official-policy",
+            excerpt: "Youth patrons do not pay late fees.",
+          },
+        ],
+      },
+      citations,
+    );
+  };
+  let run = await createResearch(f.ctx, s.id, {
+    declaration: "도서관 연체료 예외를 알아보고 싶어요.",
+    expectedRevision: 0,
+    interview: false,
+  });
+  run = await advanceResearch(f.ctx, run.id, {
+    expectedRevision: run.revision,
+  });
+  run = await advanceResearch(f.ctx, run.id, {
+    expectedRevision: run.revision,
+  });
+  expect(run.steps[0].result).toContain("공식 정책 원문을 확인하지 못했습니다");
+  expect(run.steps[0].result).not.toContain("면제됩니다");
+});
 it("uses the dialogue to interview the user and researches only after problem confirmation", async () => {
   const inputs = [];
   f.ctx.fetchImpl = async (_url, options) => {

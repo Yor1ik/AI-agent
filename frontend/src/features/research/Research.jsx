@@ -28,6 +28,20 @@ const labels = {
   failed: "실패",
   paused: "일시정지",
 };
+function SourceLinks({ sources, label }) {
+  if (!sources.length) return null;
+  return (
+    <div className="sources">
+      <span className="eyebrow">{label}</span>
+      {sources.map(({ id, url, title }) => (
+        <a key={id} href={url} target="_blank" rel="noopener noreferrer">
+          <ExternalLink size={13} />
+          {title}
+        </a>
+      ))}
+    </div>
+  );
+}
 export default function Research({
   session,
   ensureSession,
@@ -356,22 +370,7 @@ export default function Research({
               {step.result && (
                 <div className="step-body">
                   <MarkdownMessage content={step.result} />
-                  {step.sources.length > 0 && (
-                    <div className="sources">
-                      <span className="eyebrow">확인한 자료</span>
-                      {step.sources.map((s) => (
-                        <a
-                          key={s.id}
-                          href={s.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          <ExternalLink size={13} />
-                          {s.title}
-                        </a>
-                      ))}
-                    </div>
-                  )}
+                  <SourceLinks sources={step.sources} label="검색 출처" />
                   {step.uncertainties?.map((u, j) => (
                     <p className="uncertainty" key={j}>
                       확인 필요 · {u}
@@ -440,10 +439,21 @@ export default function Research({
             </div>
           )}
           {complete && (
-            <section className="result-card">
+            <section
+              className="result-card"
+              aria-labelledby="research-result-heading"
+            >
               <div className="eyebrow">WHAT WE FOUND</div>
-              <h2>탐색 결과</h2>
+              <h2 id="research-result-heading">탐색 결과</h2>
               <MarkdownMessage content={run.result?.answer ?? ""} />
+              <SourceLinks
+                sources={run.steps
+                  .flatMap((step) => step.sources)
+                  .filter((source) =>
+                    run.result?.sourceIds?.includes(source.id),
+                  )}
+                label="종합 답변에 사용한 출처"
+              />
               {run.result?.uncertainties?.length > 0 && (
                 <div className="remaining">
                   <h3>남아 있는 의문</h3>
