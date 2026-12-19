@@ -95,18 +95,40 @@ test.beforeEach(async ({ page }) => {
         id: "r1",
         sessionId: session.id,
         declaration: data.declaration,
-        status: "pending",
+        status: "interview",
+        interview: { problem: null, turns: [] },
         revision: 0,
         steps: [],
       };
       output = run;
     } else if (path.includes("/research/r1")) {
-      if (path.endsWith("/advance")) {
+      if (path.endsWith("/interview")) {
+        run = {
+          ...run,
+          revision: run.revision + 2,
+          interview: {
+            problem: "신입 게임 개발자의 실제 업무를 알아보기",
+            turns: [
+              {
+                question: "가장 알고 싶은 업무 범위는 무엇인가요?",
+                answer: data.answer ?? null,
+              },
+            ],
+          },
+        };
+      } else if (path.endsWith("/confirm")) {
+        run = {
+          ...run,
+          problem: data.problem,
+          status: "pending",
+          revision: run.revision + 1,
+        };
+      } else if (path.endsWith("/advance")) {
         if (!run.steps.length)
           run = {
             ...run,
             status: "ready",
-            revision: 2,
+            revision: run.revision + 2,
             steps: [
               {
                 id: "step1",
@@ -121,7 +143,7 @@ test.beforeEach(async ({ page }) => {
         else if (run.steps[0].status === "pending")
           run = {
             ...run,
-            revision: 4,
+            revision: run.revision + 2,
             steps: [
               {
                 ...run.steps[0],
@@ -137,7 +159,7 @@ test.beforeEach(async ({ page }) => {
           run = {
             ...run,
             status: "completed",
-            revision: 6,
+            revision: run.revision + 2,
             result: {
               answer: "조사 결과",
               uncertainties: [],
@@ -158,12 +180,27 @@ test.beforeEach(async ({ page }) => {
 test("conversation, review, pause and reload preserve visible history", async ({
   page,
 }) => {
+  let finishReply;
+  const replyReady = new Promise((resolve) => {
+    finishReply = resolve;
+  });
+  await page.route("**/api/sessions/session-one/messages", async (route) => {
+    await replyReady;
+    await route.fallback();
+  });
   await page.goto("/");
   await expect(
     page.getByRole("heading", { name: "생각의 시작은, 작은 질문 하나." }),
   ).toBeVisible();
   await page.getByLabel("내 생각 입력").fill("진로를 고르기 어려워");
-  await page.getByRole("button", { name: "생각 보내기" }).click();
+  try {
+    await page.getByRole("button", { name: "생각 보내기" }).click();
+    await expect(page.getByRole("status")).toHaveText(
+      "답변을 준비하고 있어요. 몇 분 걸릴 수 있어요.",
+    );
+  } finally {
+    finishReply();
+  }
   await expect(page.getByText("어떤 경험에서 그렇게 느꼈나요?")).toBeVisible();
   await page.getByRole("button", { name: "내 발언" }).click();
   await expect(
@@ -191,14 +228,71 @@ test("editing requires impact confirmation; regeneration remains in context", as
   await page.getByRole("button", { name: "취소", exact: true }).click();
   await expect(page.getByText("그 경험은 어떤 의미였나요?")).toBeVisible();
 });
-test("explicit declaration drives research and can return to dialogue", async ({
+test("a pending dialogue finishes on a reloaded page", async ({ page }) => {
+  let reads = 0;
+  await page.route("**/api/sessions/session-one", async (route) => {
+    const busy = ++reads === 1;
+    const messages = [
+      {
+        id: "user-one",
+        role: "user",
+        mode: "dialogue",
+        content: "회의가 길어진 이유를 생각해 보고 있어요.",
+      },
+    ];
+    if (!busy)
+      messages.push({
+        id: "assistant-one",
+        role: "assistant",
+        mode: "dialogue",
+        content: "어느 안건에서 가장 많은 시간이 걸렸나요?",
+      });
+    await route.fulfill({
+      json: {
+        session: { id: "session-one", status: "active", busy, revision: reads },
+        messages,
+      },
+    });
+  });
+  await page.goto("/");
+  await expect(page.getByRole("status")).toBeVisible();
+  await expect(
+    page.getByText("어느 안건에서 가장 많은 시간이 걸렸나요?"),
+  ).toBeVisible();
+  await expect(page.getByLabel("내 생각 입력")).toBeEnabled();
+});
+async function finishInterview(page) {
+  await page.getByLabel("인터뷰 답변").fill("신입이 입사 후 맡는 일");
+  await page.getByRole("button", { name: "답변 보내기" }).click();
+  await page
+    .getByLabel("구체화된 문제")
+    .fill("신입 게임 개발자가 첫 달에 맡는 업무");
+  await page.getByRole("button", { name: "이 문제로 확정" }).click();
+}
+
+test("an interview survives reload and the confirmed problem drives research", async ({
   page,
 }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "탐색", exact: true }).click();
   await page.getByLabel("탐색할 내용").fill("게임 개발자의 실제 업무");
-  await page.getByRole("button", { name: "질문 나누기" }).click();
+  await page.getByRole("button", { name: "문제 구체화 시작" }).click();
+  await expect(
+    page.getByText("가장 알고 싶은 업무 범위는 무엇인가요?"),
+  ).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "탐색", exact: true }).click();
+  await expect(
+    page.getByText("가장 알고 싶은 업무 범위는 무엇인가요?"),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "자료 조사 시작" }),
+  ).toHaveCount(0);
+  await finishInterview(page);
   await expect(page.getByText("실제 업무는?")).toBeVisible();
+  await expect(
+    page.getByText("신입 게임 개발자가 첫 달에 맡는 업무"),
+  ).toBeVisible();
   await page.getByRole("button", { name: "자료 조사 시작" }).click();
   await expect(page.getByRole("heading", { name: "탐색 결과" })).toBeVisible();
   await expect(page.getByRole("link", { name: "공식 자료" })).toBeVisible();
@@ -265,7 +359,8 @@ test("regeneration confirms research deletion even without later messages", asyn
   await expect(page.getByText("어떤 경험에서 그렇게 느꼈나요?")).toBeVisible();
   await page.getByRole("button", { name: "탐색", exact: true }).click();
   await page.getByLabel("탐색할 내용").fill("직무 조사");
-  await page.getByRole("button", { name: "질문 나누기" }).click();
+  await page.getByRole("button", { name: "문제 구체화 시작" }).click();
+  await finishInterview(page);
   await expect(page.getByText("실제 업무는?")).toBeVisible();
   await page.getByRole("button", { name: "문답으로 돌아가기" }).click();
   await page.getByRole("button", { name: "질문 다시 생성" }).click();
@@ -298,26 +393,31 @@ test("initiating research tab displays persisted active stage while search is pe
     ],
   };
   await page.route("**/api/research/r1", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(state),
-    }),
+    phase === 0
+      ? route.fallback()
+      : route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(state),
+        }),
   );
   await page.route("**/api/research/r1/advance", async (route) => {
     phase++;
-    if (phase === 2) {
+    const { expectedRevision } = route.request().postDataJSON();
+    if (phase === 1) {
+      state = { ...state, revision: expectedRevision + 2 };
+    } else if (phase === 2) {
       state = {
         ...state,
         status: "researching",
-        revision: 3,
+        revision: expectedRevision + 1,
         activeStepId: "step1",
       };
       await held;
       state = {
         ...state,
         status: "ready",
-        revision: 4,
+        revision: expectedRevision + 2,
         activeStepId: null,
         steps: [
           {
@@ -334,7 +434,7 @@ test("initiating research tab displays persisted active stage while search is pe
       state = {
         ...state,
         status: "completed",
-        revision: 6,
+        revision: expectedRevision + 2,
         result: { answer: "종합 결과", uncertainties: [], sourceIds: ["src"] },
       };
     await route.fulfill({
@@ -346,7 +446,8 @@ test("initiating research tab displays persisted active stage while search is pe
   await page.goto("/");
   await page.getByRole("button", { name: "탐색", exact: true }).click();
   await page.getByLabel("탐색할 내용").fill("직무 조사");
-  await page.getByRole("button", { name: "질문 나누기" }).click();
+  await page.getByRole("button", { name: "문제 구체화 시작" }).click();
+  await finishInterview(page);
   await expect(page.getByText("실제 업무는?")).toBeVisible();
   await page.getByRole("button", { name: "자료 조사 시작" }).click();
   try {

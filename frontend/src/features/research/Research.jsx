@@ -15,7 +15,9 @@ import {
 } from "lucide-react";
 import { api } from "../../api.js";
 import MarkdownMessage from "../../components/MarkdownMessage.jsx";
+import ResearchInterview, { InterviewTurns } from "./ResearchInterview.jsx";
 const labels = {
+  interview: "문제 구체화 중",
   pending: "대기",
   ready: "다음 단계 대기",
   decomposing: "질문을 나누는 중",
@@ -80,6 +82,7 @@ export default function Research({
     if (
       !run ||
       (!busy &&
+        !run.interviewPending &&
         !["decomposing", "researching", "synthesizing"].includes(run.status))
     )
       return;
@@ -93,7 +96,7 @@ export default function Research({
       }
     }, 2000);
     return () => clearInterval(timer);
-  }, [run?.id, run?.status, busy]);
+  }, [run?.id, run?.status, run?.interviewPending, busy]);
   async function task(fn) {
     if (busy) return;
     setBusy(true);
@@ -113,17 +116,37 @@ export default function Research({
   async function create() {
     await task(async () => {
       const s = await ensureSession();
-      let r = await api(`/sessions/${s.id}/research`, "POST", {
+      const r = await api(`/sessions/${s.id}/research`, "POST", {
         declaration,
         expectedRevision: s.revision,
       });
       setCurrent(r);
       setRuns((prev) => [r, ...prev]);
       await onSessionRefresh(s.id);
-      r = await api(`/research/${r.id}/advance`, "POST", {
+      await interview(r);
+    });
+  }
+  async function interview(r, answer) {
+    setCurrent(
+      await api(`/research/${r.id}/interview`, "POST", {
         expectedRevision: r.revision,
+        answer,
+      }),
+    );
+  }
+  async function confirmProblem(problem) {
+    await task(async () => {
+      const run = runRef.current;
+      const confirmed = await api(`/research/${run.id}/confirm`, "POST", {
+        expectedRevision: run.revision,
+        problem,
       });
-      setCurrent(r);
+      setCurrent(confirmed);
+      setCurrent(
+        await api(`/research/${run.id}/advance`, "POST", {
+          expectedRevision: confirmed.revision,
+        }),
+      );
     });
   }
   async function execute() {
@@ -135,6 +158,16 @@ export default function Research({
           expectedRevision: r.revision,
         });
         setCurrent(r);
+      }
+      if (!r.steps.length) {
+        if (drive.current)
+          setCurrent(
+            await api(`/research/${r.id}/advance`, "POST", {
+              expectedRevision: r.revision,
+            }),
+          );
+        drive.current = false;
+        return;
       }
       while (
         drive.current &&
@@ -218,6 +251,25 @@ export default function Research({
           </button>
         </div>
       )}
+      {run && (
+        <div className="declaration-summary">
+          <span className="eyebrow">내가 정한 탐색 대상 · 원문</span>
+          <p>{run.declaration}</p>
+          {run.problem && (
+            <>
+              <span className="eyebrow">확인한 문제</span>
+              <p>{run.problem}</p>
+              <details>
+                <summary>구체화 인터뷰 기록</summary>
+                <InterviewTurns turns={run.interview?.turns ?? []} />
+              </details>
+            </>
+          )}
+          <span className={"pill " + (complete ? "success" : "")}>
+            {labels[run.status] ?? run.status}
+          </span>
+        </div>
+      )}
       {!run ? (
         <div className="declaration-card">
           <span className="card-number">01 — 나의 탐색 선언</span>
@@ -241,19 +293,21 @@ export default function Research({
               ) : (
                 <ArrowUpRight size={16} />
               )}
-              질문 나누기
+              문제 구체화 시작
             </button>
           </div>
         </div>
+      ) : run.status === "interview" ? (
+        <ResearchInterview
+          key={`${run.id}:${run.interview.turns.filter((turn) => turn.answer).length}`}
+          run={run}
+          busy={busy}
+          onAnswer={(answer) => task(() => interview(runRef.current, answer))}
+          onConfirm={confirmProblem}
+          onCancel={pause}
+        />
       ) : (
         <>
-          <div className="declaration-summary">
-            <span className="eyebrow">내가 정한 탐색 대상 · 원문</span>
-            <p>{run.declaration}</p>
-            <span className={"pill " + (complete ? "success" : "")}>
-              {labels[run.status] ?? run.status}
-            </span>
-          </div>
           <div className="research-progress">
             <div>
               <strong>탐색 과정</strong>
@@ -374,11 +428,13 @@ export default function Research({
               ) : (
                 <button className="primary" onClick={execute}>
                   <Play size={15} />
-                  {run.status === "ready"
-                    ? "자료 조사 시작"
-                    : run.status === "paused"
-                      ? "탐색 재개"
-                      : "탐색 다시 시도"}
+                  {!run.steps.length
+                    ? "조사 질문 준비"
+                    : run.status === "ready"
+                      ? "자료 조사 시작"
+                      : run.status === "paused"
+                        ? "탐색 재개"
+                        : "탐색 다시 시도"}
                 </button>
               )}
             </div>

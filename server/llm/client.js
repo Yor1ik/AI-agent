@@ -1,6 +1,8 @@
+import { z } from "zod";
 import { AppError } from "../errors.js";
 import { extractSources } from "./search.js";
 const base = "https://openrouter.ai/api/v1";
+const resultTool = "submit_result";
 function config(ctx) {
   const { OPENROUTER_API_KEY: key, LLM_MODEL: model } = ctx.env;
   if (!key)
@@ -27,6 +29,11 @@ export async function complete(
   { purpose, messages, schema, search = false },
 ) {
   const { key, model } = config(ctx);
+  const replyViaTool = model === "scaledown/toolcall:free";
+  const { $schema, ...parameters } =
+    replyViaTool && schema
+      ? z.toJSONSchema(schema, { io: "input", target: "draft-7" })
+      : { type: "object" };
   if (search && ctx.env.SEARCH_ENABLED !== "true")
     throw new AppError(
       "SEARCH_DISABLED",
@@ -52,11 +59,38 @@ export async function complete(
       body: JSON.stringify({
         model,
         messages,
-        response_format: { type: "json_object" },
+        ...(replyViaTool
+          ? {
+              tools: [
+                {
+                  type: "function",
+                  function: {
+                    name: resultTool,
+                    description:
+                      purpose === "dialogue"
+                        ? "설명 요청에는 설명만, 문답에는 직전 답의 기준·전제·근거·성립 범위 중 하나를 살피는 열린 질문 한 문장만 제출합니다. 조언이나 선택지 목록은 넣지 않습니다."
+                        : "요청에 맞는 최종 한국어 결과를 지정된 항목에 담아 제출합니다.",
+                    parameters,
+                  },
+                },
+              ],
+              tool_choice: {
+                type: "function",
+                function: { name: resultTool },
+              },
+            }
+          : { response_format: { type: "json_object" } }),
         provider: { allow_fallbacks: false, data_collection: "deny" },
+        // Flint requires reasoning; keep its reasoning budget low for short JSON replies.
+        ...(model === "recursive/flint-v1.1:free"
+          ? {
+              reasoning: { effort: "low" },
+              ...(purpose === "dialogue" ? { max_tokens: 6144 } : {}),
+            }
+          : {}),
         ...(search ? { plugins: [{ id: "web" }] } : {}),
       }),
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(300_000),
     });
   } catch (e) {
     throw new AppError(
@@ -70,7 +104,13 @@ export async function complete(
   let data;
   try {
     data = await result.json();
-  } catch {
+  } catch (error) {
+    if (error.name === "TimeoutError" || error.name === "AbortError")
+      throw new AppError(
+        "LLM_TIMEOUT",
+        "모델 응답을 기다리는 시간이 초과됐습니다. 재시도하면 추가 사용이 발생할 수 있습니다.",
+        502,
+      );
     throw new AppError("LLM_FORMAT", "모델 응답 형식을 읽지 못했습니다.", 502);
   }
   if (!result.ok) {
@@ -102,7 +142,7 @@ export async function complete(
       retryAfter ? { retryAfter } : undefined,
     );
   }
-  const choice = data.choices?.[0];
+  const choice = data?.choices?.[0];
   if (choice?.finish_reason === "length")
     throw new AppError(
       "LLM_TRUNCATED",
@@ -111,7 +151,13 @@ export async function complete(
     );
   let content;
   try {
-    content = JSON.parse(choice?.message?.content);
+    const rawReply = replyViaTool
+      ? choice?.message?.tool_calls?.find(
+          (call) =>
+            call.type === "function" && call.function?.name === resultTool,
+        )?.function.arguments
+      : choice?.message?.content;
+    content = JSON.parse(rawReply);
   } catch {
     throw new AppError(
       "LLM_FORMAT",

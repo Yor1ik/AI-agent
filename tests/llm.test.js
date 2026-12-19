@@ -1,5 +1,6 @@
 import { it, expect } from "vitest";
 import { complete, getUsage } from "../server/llm/client.js";
+import { dialogueOutput } from "../server/schemas.js";
 import { response } from "./helpers.js";
 const ctx = (fetchImpl) => ({
   env: {
@@ -23,6 +24,56 @@ it("uses fixed model and keeps search opt-in", async () => {
   expect(r.content.text).toBe("질문");
   expect(payload.model).toBe("vendor/fixed:free");
   expect(payload.plugins).toBeUndefined();
+});
+it("uses the tool-only model and validates its structured reply", async () => {
+  const requests = [];
+  const c = ctx(async (_url, options) => {
+    const payload = JSON.parse(options.body);
+    requests.push(payload);
+    if (!payload.tools) return response({ questions: ["질문"] });
+    return Response.json({
+      choices: [
+        {
+          finish_reason: "tool_calls",
+          message: {
+            content: null,
+            tool_calls: [
+              {
+                type: "function",
+                function: {
+                  name: "submit_result",
+                  arguments: JSON.stringify({ text: "무엇을 관찰했나요?" }),
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+  });
+  c.env.LLM_MODEL = "scaledown/toolcall:free";
+  const dialogue = await complete(c, {
+    purpose: "dialogue",
+    messages: [],
+    schema: dialogueOutput,
+  });
+  c.env.LLM_MODEL = "vendor/fixed:free";
+  await complete(c, { purpose: "decompose", messages: [] });
+  expect(dialogue.content.text).toBe("무엇을 관찰했나요?");
+  expect(requests[0]).toMatchObject({
+    model: "scaledown/toolcall:free",
+    tool_choice: { function: { name: "submit_result" } },
+    provider: { allow_fallbacks: false, data_collection: "deny" },
+  });
+  expect(requests[0].response_format).toBeUndefined();
+  expect(requests[0].tools[0].function.parameters).toMatchObject({
+    type: "object",
+    required: ["text"],
+  });
+  expect(requests[1]).toMatchObject({
+    model: "vendor/fixed:free",
+    response_format: { type: "json_object" },
+  });
 });
 it("rejects random routing, Gemma and paid model", async () => {
   for (const model of ["openrouter/free", "google/gemma:free", "vendor/paid"])
@@ -76,6 +127,25 @@ it("distinguishes rate, daily, auth and malformed responses", async () => {
       { purpose: "dialogue", messages: [] },
     ),
   ).rejects.toMatchObject({ code: "LLM_FORMAT" });
+  await expect(
+    complete(
+      ctx(async () => Response.json(null)),
+      { purpose: "graph", messages: [] },
+    ),
+  ).rejects.toMatchObject({ code: "LLM_FORMAT" });
+  await expect(
+    complete(
+      ctx(async () => ({
+        async json() {
+          throw new DOMException(
+            "Response body read timed out",
+            "TimeoutError",
+          );
+        },
+      })),
+      { purpose: "dialogue", messages: [] },
+    ),
+  ).rejects.toMatchObject({ code: "LLM_TIMEOUT" });
 });
 it("does not equate credit remaining with free requests", async () => {
   const r = await getUsage(

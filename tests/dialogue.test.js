@@ -33,6 +33,83 @@ it("retains history and generates a single reviewed question without web search"
     true,
   );
 });
+it("uses the other candidate when the model repeats a question, without a second call", async () => {
+  const first = await sendMessage(f.ctx, s.id, {
+    content: "공정한 규칙을 고르는 게 어려워요.",
+    expectedRevision: 0,
+  });
+  let calls = 0;
+  f.ctx.fetchImpl = async () => {
+    calls += 1;
+    return response({
+      focus: "뜻",
+      anchor: "같은 시간을 주는 것",
+      text: first.messages.at(-1).content,
+      alternate: "같은 시간을 주어도 공정하지 않다고 느낄 때는 어떤 때인가요?",
+    });
+  };
+  const result = await sendMessage(f.ctx, s.id, {
+    content: "같은 시간을 주는 것이 공정하다고 생각해요.",
+    expectedRevision: first.session.revision,
+  });
+  expect(calls).toBe(1);
+  expect(result.messages.at(-1).content).toBe(
+    "같은 시간을 주어도 공정하지 않다고 느낄 때는 어떤 때인가요?",
+  );
+});
+it("asks about the limits of an observation when the user has left causation open", async () => {
+  f.ctx.fetchImpl = async () =>
+    response({
+      focus: "근거",
+      anchor: "꽃이 피었어요",
+      text: "비료 때문인가요, 아니면 볕 때문인가요?",
+      alternate: "기르는 걸 다시 시험해 보는 것이 도움이 될까요?",
+    });
+  const result = await sendMessage(f.ctx, s.id, {
+    content: "꽃이 피었어요. 비료 때문인지 볕이 늘어난 영향인지 모르겠어요.",
+    expectedRevision: 0,
+  });
+  expect(result.messages.at(-1).content).toBe(
+    "‘꽃이 피었어요’라는 점에서 지금 어디까지 말할 수 있을까요?",
+  );
+});
+it("examines what changes the original rule after the user gives an exception", async () => {
+  f.ctx.fetchImpl = async () =>
+    response({
+      focus: "예외",
+      text: "그 기준이 적용되기 어려운 상황은 어떤 모습일까요?",
+      alternate: null,
+    });
+  const first = await sendMessage(f.ctx, s.id, {
+    content: "약속 시간은 항상 지켜야 해요. 그래야 서로 신뢰할 수 있으니까요.",
+    expectedRevision: 0,
+  });
+  const followup = await sendMessage(f.ctx, s.id, {
+    content:
+      "다친 사람을 돕느라 늦는 경우에는 약속 시간을 지키는 것보다 그게 더 중요해요.",
+    expectedRevision: first.session.revision,
+  });
+  expect(followup.messages.at(-1).content).toBe(
+    "처음 기준이 들어맞는 경우와 방금 말씀하신 경우를 가르는 조건은 무엇일까요?",
+  );
+});
+it("uses an explanation instead of echoing the user's request", async () => {
+  const request = "장면과 원인의 차이를 독서 모임 예시로 설명해줘.";
+  f.ctx.fetchImpl = async () =>
+    response({
+      focus: "설명",
+      text: request,
+      alternate:
+        "모임이 늦게 끝난 것은 장면이고, 한 문장을 두고 토론이 길어진 것은 그 이유로 살펴볼 수 있는 후보예요.",
+    });
+  const result = await sendMessage(f.ctx, s.id, {
+    content: request,
+    expectedRevision: 0,
+  });
+  expect(result.messages.at(-1).content).toBe(
+    "모임이 늦게 끝난 것은 장면이고, 한 문장을 두고 토론이 길어진 것은 그 이유로 살펴볼 수 있는 후보예요.",
+  );
+});
 it("preserves old assistant on regeneration failure and saved user on generation failure", async () => {
   const r = await sendMessage(f.ctx, s.id, {
     content: "고민이 있어",

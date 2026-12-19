@@ -189,13 +189,6 @@ export default function Dialogue({
               </div>
             </article>
           ))}
-          {busy && (
-            <div className="thinking">
-              <span />
-              <span />
-              <span /> 질문을 다듬고 있어요
-            </div>
-          )}
           {!busy && conversation.at(-1)?.role === "user" && !session?.busy && (
             <button className="secondary retry-question" onClick={onRetry}>
               <RotateCcw size={14} />
@@ -206,6 +199,13 @@ export default function Dialogue({
         </div>
       )}
       <div className="composer-wrap">
+        {(busy || session?.busy) && (
+          <div className="thinking" role="status">
+            <span />
+            <span />
+            <span /> 답변을 준비하고 있어요. 몇 분 걸릴 수 있어요.
+          </div>
+        )}
         <form className="composer" onSubmit={submit}>
           <textarea
             aria-label="내 생각 입력"
@@ -253,7 +253,7 @@ export default function Dialogue({
         <div className="composer-note">
           <span>AI는 답을 정하지 않고, 생각을 살펴볼 질문을 건넵니다.</span>
           <button onClick={onResearch}>
-            직접 알아보고 싶은 게 있나요? <ArrowUpRight size={12} />
+            이어서 탐색하고 싶은 생각이 있나요? <ArrowUpRight size={12} />
           </button>
         </div>
       </div>

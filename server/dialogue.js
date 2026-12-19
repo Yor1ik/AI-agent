@@ -1,9 +1,7 @@
 import { id, owned, mutate, stmt, gate, sessionGate, gateArgs } from "./db.js";
 import { getSession, insertMessage } from "./sessions.js";
 import { AppError } from "./errors.js";
-import { complete } from "./llm/client.js";
-import { dialoguePrompt } from "./llm/prompts.js";
-import { dialogueOutput } from "./schemas.js";
+import { generateDialogue } from "./llm/dialogue.js";
 async function release(ctx, sid, token) {
   await stmt(
     ctx,
@@ -36,25 +34,18 @@ export async function sendMessage(ctx, sid, { content, expectedRevision }) {
   );
   try {
     const current = await getSession(ctx, sid);
-    const { content: answer } = await complete(
+    const answer = await generateDialogue(
       { ...ctx, sessionId: sid },
-      {
-        purpose: "dialogue",
-        messages: [
-          { role: "system", content: dialoguePrompt },
-          ...current.messages
-            .filter((m) => m.mode === "dialogue")
-            .map((m) => ({ role: m.role, content: m.content })),
-        ],
-        schema: dialogueOutput,
-      },
+      current.messages
+        .filter((m) => m.mode === "dialogue")
+        .map(({ role, content }) => ({ role, content })),
     );
     await mutate(
       ctx,
       sid,
       expectedRevision + 1,
       (t) => [
-        insertMessage(ctx, sid, t, { role: "assistant", content: answer.text }),
+        insertMessage(ctx, sid, t, { role: "assistant", content: answer }),
         stmt(
           ctx,
           `UPDATE sessions SET busy_token=NULL WHERE ${sessionGate}`,
@@ -92,23 +83,15 @@ export async function regenerate(ctx, sid, { messageId, expectedRevision }) {
     { requireIdle: true },
   );
   try {
-    const { content: answer } = await complete(
+    const answer = await generateDialogue(
       { ...ctx, sessionId: sid },
-      {
-        purpose: "dialogue",
-        messages: [
-          {
-            role: "system",
-            content:
-              dialoguePrompt +
-              " 같은 사용자 발언을 유지하고 표현이나 검토 유형만 바꾸세요. 새 전제는 금지합니다.",
-          },
-          ...messages
-            .filter((x) => x.mode === "dialogue" && x.position < m.position)
-            .map((x) => ({ role: x.role, content: x.content })),
-        ],
-        schema: dialogueOutput,
-      },
+      messages
+        .filter(
+          (message) =>
+            message.mode === "dialogue" && message.position < m.position,
+        )
+        .map(({ role, content }) => ({ role, content })),
+      m.content,
     );
     await mutate(
       ctx,
@@ -132,7 +115,7 @@ export async function regenerate(ctx, sid, { messageId, expectedRevision }) {
         stmt(
           ctx,
           `UPDATE messages SET content=? WHERE id=? AND session_id=? AND ${gate}`,
-          answer.text,
+          answer,
           messageId,
           sid,
           ...gateArgs(ctx, sid, t),
@@ -183,23 +166,16 @@ export async function continueDialogue(ctx, sid, { expectedRevision }) {
     { requireIdle: true },
   );
   try {
-    const { content: answer } = await complete(
+    const answer = await generateDialogue(
       { ...ctx, sessionId: sid },
-      {
-        purpose: "dialogue",
-        messages: [
-          { role: "system", content: dialoguePrompt },
-          ...conversation.map((m) => ({ role: m.role, content: m.content })),
-        ],
-        schema: dialogueOutput,
-      },
+      conversation.map(({ role, content }) => ({ role, content })),
     );
     await mutate(
       ctx,
       sid,
       expectedRevision + 1,
       (t) => [
-        insertMessage(ctx, sid, t, { role: "assistant", content: answer.text }),
+        insertMessage(ctx, sid, t, { role: "assistant", content: answer }),
         stmt(
           ctx,
           `UPDATE sessions SET busy_token=NULL WHERE ${sessionGate}`,

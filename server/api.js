@@ -23,6 +23,8 @@ import {
   getResearch,
   listResearch,
   advanceResearch,
+  interviewResearch,
+  confirmResearch,
   pauseResearch,
   resumeResearch,
   retryStep,
@@ -164,6 +166,22 @@ export async function handleApi(request, env, options = {}) {
     if (parts[0] === "research") {
       const [, rid, action, stepId] = parts;
       if (!action && method === "GET") return json(await getResearch(ctx, rid));
+      if (action === "interview" && method === "POST")
+        return json(
+          await interviewResearch(
+            ctx,
+            rid,
+            parse(rev.extend({ answer: text.optional() }), data),
+          ),
+        );
+      if (action === "confirm" && method === "POST")
+        return json(
+          await confirmResearch(
+            ctx,
+            rid,
+            parse(rev.extend({ problem: text }), data),
+          ),
+        );
       if (action === "advance" && method === "POST")
         return json(await advanceResearch(ctx, rid, parse(rev, data)));
       if (action === "pause" && method === "POST")

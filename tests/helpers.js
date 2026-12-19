@@ -1,5 +1,5 @@
 import { Miniflare } from "miniflare";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 export async function fixture() {
   const mf = new Miniflare({
     modules: true,
@@ -8,15 +8,17 @@ export async function fixture() {
     d1Databases: ["DB"],
   });
   const db = await mf.getD1Database("DB");
-  const sql = await readFile(
-    new URL("../migrations/0001_initial.sql", import.meta.url),
-    "utf8",
-  );
-  for (const statement of sql
-    .split(";")
-    .map((x) => x.trim())
-    .filter(Boolean))
-    await db.prepare(statement).run();
+  const migrations = new URL("../migrations/", import.meta.url);
+  for (const file of (await readdir(migrations))
+    .filter((name) => name.endsWith(".sql"))
+    .sort()) {
+    const sql = await readFile(new URL(file, migrations), "utf8");
+    for (const statement of sql
+      .split(";")
+      .map((x) => x.trim())
+      .filter(Boolean))
+      await db.prepare(statement).run();
+  }
   return {
     mf,
     ctx: {

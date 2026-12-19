@@ -10,6 +10,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "preview:local": "npm run build && wrangler pages dev dist --ip 127.0.0.1 --port 8788",
+    "preview:cloud": "npm run build && node --use-env-proxy scripts/preview-cloud.mjs",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "test": "vitest run",

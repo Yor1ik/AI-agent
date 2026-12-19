@@ -103,6 +103,25 @@ export default function App() {
       alive = false;
     };
   }, []);
+  const pendingSessionId = !busy && session?.busy ? session.id : null;
+  useEffect(() => {
+    if (!pendingSessionId) return;
+    let active = true;
+    let timer = setTimeout(poll, 2000);
+    async function poll() {
+      try {
+        const snapshot = await api(`/sessions/${pendingSessionId}`);
+        if (!active || selected.current !== pendingSessionId) return;
+        apply(snapshot);
+        if (!snapshot.session.busy) return;
+      } catch {}
+      if (active) timer = setTimeout(poll, 2000);
+    }
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [pendingSessionId]);
   async function action(fn) {
     if (actionLock.current) return false;
     actionLock.current = true;

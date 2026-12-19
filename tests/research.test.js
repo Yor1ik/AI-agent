@@ -1,12 +1,14 @@
 import { it, expect, beforeEach, afterEach } from "vitest";
 import { fixture, response } from "./helpers.js";
-import { createSession } from "../server/sessions.js";
+import { appendMessage, createSession } from "../server/sessions.js";
 import {
   createResearch,
   advanceResearch,
   getResearch,
   retryStep,
   pauseResearch,
+  interviewResearch,
+  confirmResearch,
 } from "../server/research.js";
 let f, s;
 beforeEach(async () => {
@@ -27,12 +29,75 @@ const citations = [
     url_citation: { url: "https://example.org/source", title: "공식 자료" },
   },
 ];
+it("uses the dialogue to interview the user and researches only after problem confirmation", async () => {
+  const inputs = [];
+  f.ctx.fetchImpl = async (_url, options) => {
+    const payload = JSON.parse(options.body);
+    inputs.push(payload);
+    if (inputs.length === 1)
+      return response({
+        problem: "팀 회의 지연 원인 알아보기",
+        question: "회의에서 가장 줄이고 싶은 시간은 어떤 시간인가요?",
+      });
+    if (inputs.length === 2)
+      return response({
+        problem: "회의 중 반복 발언을 줄이는 방법",
+        question: null,
+      });
+    return response({ questions: ["반복 발언을 줄이는 회의 진행 방법은?"] });
+  };
+  const session = await appendMessage(f.ctx, s.id, {
+    content: "참석자가 늘어난 회의에서 같은 안건을 반복했어요.",
+    role: "user",
+    expectedRevision: 0,
+  });
+  let run = await createResearch(f.ctx, s.id, {
+    declaration: "회의 운영 방식을 개선하고 싶어요.",
+    expectedRevision: session.session.revision,
+  });
+  await expect(
+    advanceResearch(f.ctx, run.id, { expectedRevision: run.revision }),
+  ).rejects.toMatchObject({ code: "INTERVIEW_REQUIRED" });
+  run = await interviewResearch(f.ctx, run.id, {
+    expectedRevision: run.revision,
+  });
+  expect(
+    JSON.parse(inputs[0].messages.at(-1).content).dialogue[0].content,
+  ).toContain("같은 안건");
+  await expect(
+    confirmResearch(f.ctx, run.id, {
+      expectedRevision: run.revision,
+      problem: "미확인",
+    }),
+  ).rejects.toMatchObject({ code: "INTERVIEW_REQUIRED" });
+  run = await interviewResearch(f.ctx, run.id, {
+    expectedRevision: run.revision,
+    answer: "같은 안건을 반복해 설명하는 시간을 줄이고 싶어요.",
+  });
+  const opened = await getResearch(f.ctx, run.id);
+  expect(opened.interview.turns[0].answer).toContain("반복해 설명");
+  const problem = "6인 팀 회의에서 안건을 반복 설명하는 시간을 줄이는 방법";
+  run = await confirmResearch(f.ctx, run.id, {
+    expectedRevision: run.revision,
+    problem,
+  });
+  expect(inputs).toHaveLength(2);
+  expect(inputs.every((payload) => !payload.plugins)).toBe(true);
+  run = await advanceResearch(f.ctx, run.id, {
+    expectedRevision: run.revision,
+  });
+  expect(run.declaration).toBe("회의 운영 방식을 개선하고 싶어요.");
+  expect(JSON.parse(inputs[2].messages.at(-1).content).confirmedProblem).toBe(
+    problem,
+  );
+});
 it.each([1, 7])(
   "accepts %i relevant questions without an artificial count cap",
   async (n) => {
     f.ctx.fetchImpl = async () =>
       response({ questions: Array.from({ length: n }, (_, i) => `질문 ${i}`) });
     const r = await createResearch(f.ctx, s.id, {
+      interview: false,
       declaration: "  원문 그대로  ",
       expectedRevision: 0,
     });
@@ -64,6 +129,7 @@ it("preserves successful work when another question fails and synthesizes partia
     });
   };
   let r = await createResearch(f.ctx, s.id, {
+    interview: false,
     declaration: "대상",
     expectedRevision: 0,
   });
@@ -86,6 +152,7 @@ it("two tabs cannot run the same active step twice", async () => {
     return new Promise((r) => (resolve = r));
   };
   const r = await createResearch(f.ctx, s.id, {
+    interview: false,
     declaration: "대상",
     expectedRevision: 0,
   });
@@ -108,6 +175,7 @@ it("pausing invalidates a delayed result and explicit retry can resume", async (
     return new Promise((r) => (resolve = r));
   };
   const r = await createResearch(f.ctx, s.id, {
+    interview: false,
     declaration: "대상",
     expectedRevision: 0,
   });
@@ -132,6 +200,7 @@ it("large decompositions use a bounded number of D1 statements", async () => {
   f.ctx.fetchImpl = async () =>
     response({ questions: Array.from({ length: 80 }, (_, i) => `질문 ${i}`) });
   const r = await createResearch(f.ctx, s.id, {
+    interview: false,
     declaration: "여러 항목 조사",
     expectedRevision: 0,
   });
@@ -152,6 +221,7 @@ it("stops the pipeline on provider rate limits instead of consuming remaining ca
         );
   };
   let r = await createResearch(f.ctx, s.id, {
+    interview: false,
     declaration: "대상",
     expectedRevision: 0,
   });
@@ -166,6 +236,7 @@ it("pause before step commit leaves no obsolete citations and resume replaces th
   const { resumeResearch } = await import("../server/research.js");
   f.ctx.fetchImpl = async () => response({ questions: ["하위 질문"] });
   let r = await createResearch(f.ctx, s.id, {
+    interview: false,
     declaration: "대상",
     expectedRevision: 0,
   });

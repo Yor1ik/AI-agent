@@ -2,7 +2,17 @@ import { z } from "zod";
 export const text = z.string().trim().min(1).max(30000);
 export const revision = z.number().int().nonnegative();
 export const dialogueOutput = z.object({ text: text });
+export const dialogueCandidates = z.object({
+  focus: z.enum(["뜻", "근거", "예외", "긴장", "한계", "설명"]),
+  anchor: text,
+  text,
+  alternate: text.nullable(),
+});
 export const decomposition = z.object({ questions: z.array(text).min(1) });
+export const interviewOutput = z.object({
+  problem: text,
+  question: text.nullable(),
+});
 export const researchOutput = z.object({
   answer: text,
   uncertainties: z.array(z.string()).default([]),
