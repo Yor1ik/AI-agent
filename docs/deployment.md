@@ -4,7 +4,7 @@
 
 ## 1. 기존 프로젝트 확인
 
-기존 Cloudflare Pages 프로젝트에서 연결된 저장소가 Yor1ik/AI-agent인지 확인합니다. 실제 프로젝트명을 확인해 wrangler.toml의 기존 name과 맞추세요. 새 프로젝트를 임의 생성하거나 기존 프로젝트를 삭제할 필요는 없습니다. 배포 브랜치와 현재 작업 브랜치도 확인합니다.
+기존 Cloudflare Pages 프로젝트 `ai-agent`에서 연결된 저장소가 `Yor1ik/AI-agent`인지 확인합니다. 배포 브랜치와 현재 작업 브랜치도 확인합니다. `wrangler.toml`은 로컬 개발에만 사용하므로 `pages_build_output_dir`를 두지 않습니다. 빌드 및 배포 설정은 Pages 대시보드에서 관리합니다.
 
 빌드 설정:
 
@@ -25,15 +25,15 @@ Cloudflare 계정에서 공유 테스트 전용 D1 데이터베이스를 생성�
 npx wrangler d1 create socratic-explorer-shared
 ```
 
-출력된 실제 database_id로 wrangler.toml의 `00000000-0000-0000-0000-000000000000`을 교체합니다. 바인딩 이름은 정확히 `DB`이며 database_name도 실제 이름과 맞춥니다. Pages Production과 필요한 Preview에 DB 바인딩이 적용되는지 확인하세요. Preview는 운영 DB를 공유하지 말고 별도 DB 또는 접근 불가로 두는 편을 권합니다.
+Pages 프로젝트의 Settings → Bindings에서 실제 D1 데이터베이스를 선택하고 바인딩 이름으로 `DB`를 입력합니다. Production과 필요한 Preview에 DB 바인딩이 적용되는지 확인하세요. Preview에는 별도 DB를 연결합니다.
 
 원격 대상 확인 후 스키마를 적용합니다. 기존 데이터가 있는 DB라면 먼저 백업과 schema를 확인하고 새 앱을 기존 관계없는 DB에 연결하지 마세요.
 
 ```powershell
-npm run db:migrate:remote
+npm run db:migrate:remote -- socratic-explorer-shared
 ```
 
-`--local`은 이 PC의 DB에만 적용하며 운영 schema를 만들지 않습니다. migration 파일은 배포 이후 수정하지 않고 다음 migration을 추가합니다. 로컬 `.wrangler` 데이터는 업로드하지 않습니다.
+예시의 `socratic-explorer-shared`를 실제 원격 DB 이름으로 바꾸세요. `npm run db:migrate:local`은 이 PC의 DB에만 적용합니다. migration 파일은 배포 이후 수정하지 않고 다음 migration을 추가합니다. 로컬 `.wrangler` 데이터는 업로드하지 않습니다.
 
 ## 3. OpenRouter와 서버 설정
 

@@ -1,5 +1,5 @@
-name = "ai-for-someone"
-pages_build_output_dir = "dist"
+# Local development only. The Pages dashboard supplies deployment settings.
+name = "ai-agent"
 compatibility_date = "2026-07-30"
 
 [vars]
@@ -11,6 +11,6 @@ SEARCH_ENABLED = "false"
 [[d1_databases]]
 binding = "DB"
 database_name = "socratic-explorer"
-# 생성한 실제 D1 ID로 바꾸세요. 이 ID는 로컬 개발용 자리표시자입니다.
+# 이 ID는 로컬 개발용 자리표시자입니다.
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"

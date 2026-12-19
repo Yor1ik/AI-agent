@@ -57,7 +57,7 @@ try {
     d1Persist: ".wrangler/state/v3/d1",
     assets: {
       workerName: config.name,
-      directory: config.pages_build_output_dir,
+      directory: "dist",
       binding: "ASSETS",
       routerConfig: {
         has_user_worker: true,

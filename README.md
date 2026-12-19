@@ -46,7 +46,7 @@ AI는 심리나 의도를 진단하거나 사용자의 결론을 정하지 않�
 
 ## Cloudflare 배포
 
-[배포 안내](docs/deployment.md)에 기존 Pages 설정, D1, OpenRouter, Access 설정을 정리했습니다. `wrangler.toml`의 D1 ID는 로컬용 자리표시자이며 원격 배포 전에 교체해야 합니다. 기존 Pages 프로젝트명도 Cloudflare 대시보드와 대조하세요. 저장소의 `ai-for-someone`은 기존 값이며 실제 프로젝트 식별을 보장하지 않습니다.
+[배포 안내](docs/deployment.md)에 기존 Pages 설정, D1, OpenRouter, Access 설정을 정리했습니다. `wrangler.toml`은 로컬 개발 설정입니다. 배포에 사용하는 D1 바인딩과 서버 비밀값은 `ai-agent` Pages 대시보드에서 관리합니다.
 
 **필수 보안:** Pages 전체에 Cloudflare Access를 적용하고, 서버 환경변수에 issuer·audience·허용 이메일을 설정하세요. 서버도 JWT 서명을 검증합니다. 미설정 원격 API는 거부됩니다. 프리뷰도 보호하거나 비활성화하세요. API 키·허용 이메일·DB 파일을 Git에 올리지 마세요.
 
