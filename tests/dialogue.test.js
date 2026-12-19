@@ -110,6 +110,31 @@ it("uses an explanation instead of echoing the user's request", async () => {
     "모임이 늦게 끝난 것은 장면이고, 한 문장을 두고 토론이 길어진 것은 그 이유로 살펴볼 수 있는 후보예요.",
   );
 });
+it.each([
+  [
+    "내가 어떤 게임을 좋아하는 걸까?",
+    "최근 재미있게 한 게임에서 어떤 순간이 가장 기억에 남나요?",
+  ],
+  [
+    "제가 어떤 일을 즐기는지 알고 싶어요.",
+    "최근 즐거웠던 경험을 떠올리면, 어떤 순간이 가장 기억에 남나요?",
+  ],
+])(
+  "asks for a concrete experience when the user says %s",
+  async (input, expected) => {
+    f.ctx.fetchImpl = async () =>
+      response({
+        focus: "설명",
+        text: "먼저 취향을 파악하기 위한 기준이 필요합니다.",
+        alternate: "여러 선택지 중 하나를 골라 주세요.",
+      });
+    const result = await sendMessage(f.ctx, s.id, {
+      content: input,
+      expectedRevision: 0,
+    });
+    expect(result.messages.at(-1).content).toBe(expected);
+  },
+);
 it("preserves old assistant on regeneration failure and saved user on generation failure", async () => {
   const r = await sendMessage(f.ctx, s.id, {
     content: "고민이 있어",

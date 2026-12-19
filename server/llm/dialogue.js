@@ -8,6 +8,7 @@ const explanationPrompt = `마지막 사용자 요청에 답하는 한국어 존
 앞선 문답이나 요청 자체를 반복하거나 후속 질문을 하지 마세요. 개념을 비교할 때는 그 역할을 구분하고, 예시를 요청받으면 대화의 소재를 살린 가상 사례를 하나 들어 주세요. 웹 검색 없이 확인할 수 없는 최신 정보는 그렇게 밝히세요.
 text와 alternate에 같은 요청에 대한 서로 다른 간결한 설명을 담고 focus는 '설명'으로 표시하세요.`;
 const focusInstructions = {
+  경험: "사용자가 자기 취향을 아직 모릅니다. 기준이나 선택지를 먼저 제시하지 말고, 즐겁거나 다시 해 보고 싶었던 구체적인 순간 하나를 떠올리게 물으세요.",
   뜻: "사용자가 표현의 뜻이나 주장의 적용 범위를 구분하려고 합니다. 그 뜻이나 경계를 구분하는 기준 하나를 살피세요.",
   근거: "사용자가 관찰을 특정 원인과 연결하고 있습니다. 어떤 관찰이 그 연결을 뒷받침하는지 물으세요. 원인을 이미 확인했다고 다루지 마세요.",
   한계: "사용자가 이미 무엇이 원인인지 모르거나 기억에 한계가 있다고 답했습니다. 지금 확인한 것으로 어디까지 말할 수 있는지 묻고, 원인 판단이나 추가 확인은 요구하지 마세요.",
@@ -15,6 +16,7 @@ const focusInstructions = {
   긴장: "사용자가 앞선 질문에 기준이 통하기 어려운 상황을 답했습니다. 같은 예외를 다시 묻지 말고, 처음 기준이 성립하는 경우와 이번에 말한 경우를 구분하는 조건 하나를 살피세요.",
 };
 const fallbackQuestions = {
+  경험: "최근 즐거웠던 경험을 떠올리면, 어떤 순간이 가장 기억에 남나요?",
   뜻: "그 표현에 해당한다고 판단하려면 어떤 기준이 가장 중요할까요?",
   근거: "그 판단을 내릴 때 어떤 관찰이 가장 근거가 되었나요?",
   예외: "말씀하신 기준이 들어맞지 않는 경우라면 어떤 경우가 있을까요?",
@@ -29,9 +31,17 @@ const normalizeQuestion = (value) =>
     .replace(/[\p{P}\p{S}\s]/gu, "");
 
 const explanationRequest =
-  /설명\s*(?:해|부탁)|예시로|예(?:시|를)\s*(?:하나\s*)?들어|(?:차이를\s*)?알려\s*(?:줘|주세요)|(?:요약|정리|비교|정의)\s*해|무슨 뜻|어떤 뜻|뭐가 달라/;
+  /설명\s*(?:해|부탁)|예시로|예(?:시|를)\s*(?:하나\s*)?들어|(?:차이를\s*)?알려\s*(?:줘|주세요)|(?:요약|정리|비교|정의|확인)\s*해|무슨 뜻|어떤 뜻|뭐가 달라/;
 
 function preferredFocus(latest, previousQuestion) {
+  if (
+    /내가|나는|제가|저는|나한테|저한테|나에게|저에게|내\s*취향|제\s*취향/.test(
+      latest,
+    ) &&
+    /좋아하|즐기|끌리|선호하|취향|잘 맞/.test(latest) &&
+    /[?？]|걸까|을까|를까|어떤|무엇|뭘|모르|알고 싶|고민/.test(latest)
+  )
+    return "경험";
   if (explanationRequest.test(latest)) return "설명";
   if (
     /기억(?:이|은)?\s*(?:안\s*나|나지\s*않)|근거(?:가|는)?\s*(?:없|부족)|구분(?:이|은)?\s*(?:안\s*되|어렵)|(?:원인|영향|어느 쪽)[^.!?]{0,20}(?:인지|건지)[^.!?]*(?:모르|확신)|(?:인지|건지)[^.!?]*(?:인지|건지)[^.!?]*(?:모르|확신)/.test(
@@ -80,10 +90,14 @@ function isUsableQuestion(question, previous, focus) {
     !/어디까지|어떤 점까지|말할 수 있|아직 알 수/.test(question)
   )
     return false;
+  if (focus === "경험" && !/경험|순간|장면|때였|했던 때|해 봤/.test(question))
+    return false;
   return true;
 }
 
 function fallbackFor(focus, latest, reportedAnchor) {
+  if (focus === "경험" && /게임/.test(latest))
+    return "최근 재미있게 한 게임에서 어떤 순간이 가장 기억에 남나요?";
   const parts = [reportedAnchor, ...latest.split(/[.!?\n]/)].filter(Boolean);
   const anchor = parts
     .map((part) => part.trim())
@@ -142,10 +156,7 @@ export async function generateDialogue(ctx, history, replacedAnswer) {
     schema: dialogueCandidates.partial(),
   });
 
-  if (
-    preferred === "설명" ||
-    (!preferred && content.focus === "설명" && latest.endsWith("?"))
-  ) {
+  if (preferred === "설명") {
     const earlier = history.slice(-3).map((m) => normalizeQuestion(m.content));
     const explanation = [content.text, content.alternate].find((candidate) => {
       if (!candidate || candidate.endsWith("?")) return false;
@@ -161,7 +172,11 @@ export async function generateDialogue(ctx, history, replacedAnswer) {
       502,
     );
   }
-  if (!content.focus && ctx.env.LLM_MODEL !== "scaledown/toolcall:free")
+  if (
+    !preferred &&
+    !content.focus &&
+    ctx.env.LLM_MODEL !== "scaledown/toolcall:free"
+  )
     return content.text;
 
   const focus =
