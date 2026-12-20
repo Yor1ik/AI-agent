@@ -463,6 +463,17 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
     const conditional =
       !!ordinarySuccesses.length &&
       asksForPracticalRanking(r.problem ?? r.declaration);
+    const valid = new Map(
+      ordinarySuccesses.flatMap((s) => s.sources.map((x) => [x.id, x])),
+    );
+    const shortIds = new Map(
+      conditional
+        ? [...valid.keys()].map((id, index) => [id, `s${index + 1}`])
+        : [],
+    );
+    const comparisonSources = new Map(
+      [...shortIds].map(([id, shortId]) => [shortId, valid.get(id)]),
+    );
     const content = ordinarySuccesses.length
       ? (
           await complete(llmCtx, {
@@ -474,7 +485,15 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
                 content: JSON.stringify({
                   ...(policySteps.length ? {} : getScope(r)),
                   ...(conditional ? { conditionalComparison: true } : {}),
-                  steps: ordinarySteps,
+                  steps: conditional
+                    ? ordinarySteps.map((step) => ({
+                        ...step,
+                        sources: step.sources.map((source) => ({
+                          ...source,
+                          id: shortIds.get(source.id),
+                        })),
+                      }))
+                    : ordinarySteps,
                 }),
               },
             ],
@@ -482,12 +501,10 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
           })
         ).content
       : { answer: "", sourceIds: [], uncertainties: [] };
-    const valid = new Map(
-      ordinarySuccesses.flatMap((s) => s.sources.map((x) => [x.id, x])),
-    );
     if (
-      (ordinarySuccesses.length && !content.sourceIds.length) ||
-      content.sourceIds.some((sid) => !valid.has(sid))
+      !conditional &&
+      ((ordinarySuccesses.length && !content.sourceIds.length) ||
+        content.sourceIds.some((sid) => !valid.has(sid)))
     )
       throw new AppError(
         "LLM_FORMAT",
@@ -495,7 +512,7 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
         502,
       );
     const comparison = conditional
-      ? conditionalConclusion(content.comparison, valid)
+      ? conditionalConclusion(content.comparison, comparisonSources)
       : null;
     return await finish(
       ctx,

@@ -25,7 +25,8 @@ export const synthesisOutput = z.object({
   sourceIds: z.array(z.string()),
   uncertainties: z.array(z.string()).default([]),
 });
-export const comparisonSynthesisOutput = synthesisOutput.extend({
+export const comparisonSynthesisOutput = z.object({
+  uncertainties: z.array(z.string()).default([]),
   comparison: z
     .object({
       criterion: text,

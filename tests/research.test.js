@@ -291,10 +291,11 @@ it("leads practical comparisons with limits and keeps only cases with matching s
       );
     const scope = JSON.parse(JSON.parse(options.body).messages.at(-1).content);
     expect(scope.conditionalComparison).toBe(true);
-    const sourceId = run.steps[0].sources[0].id;
+    const sourceId = scope.steps[0].sources[0].id;
+    expect(sourceId).toBe("s1");
     return response({
       answer: "모든 집은 대기전력부터 차단해야 합니다.",
-      sourceIds: [sourceId],
+      sourceIds: ["unused-ungrounded-source"],
       comparison: {
         criterion: "같은 기간 동안 줄일 수 있는 전력량을 비교합니다.",
         cases: [
