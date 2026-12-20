@@ -2,6 +2,7 @@ import { AppError } from "../errors.js";
 import { dialogueCandidates } from "../schemas.js";
 import { complete } from "./client.js";
 import { dialoguePrompt } from "./prompts.js";
+import { repeatsQuestion } from "./questions.js";
 
 const explanationPrompt = `마지막 사용자 요청에 답하는 한국어 존댓말 설명자입니다.
 입력의 '앞선 대화'는 설명에 필요한 맥락이며, 답할 대상은 '요청'뿐입니다.
@@ -11,7 +12,7 @@ const focusInstructions = {
   경험: "사용자가 자기 취향을 아직 모릅니다. 기준이나 선택지를 먼저 제시하지 말고, 즐겁거나 다시 해 보고 싶었던 구체적인 순간 하나를 떠올리게 물으세요.",
   뜻: "사용자가 표현의 뜻이나 주장의 적용 범위를 구분하려고 합니다. 그 뜻이나 경계를 구분하는 기준 하나를 살피세요.",
   근거: "사용자가 관찰을 특정 원인과 연결하고 있습니다. 어떤 관찰이 그 연결을 뒷받침하는지 물으세요. 원인을 이미 확인했다고 다루지 마세요.",
-  한계: "사용자가 이미 무엇이 원인인지 모르거나 기억에 한계가 있다고 답했습니다. 지금 확인한 것으로 어디까지 말할 수 있는지 묻고, 원인 판단이나 추가 확인은 요구하지 마세요.",
+  한계: "사용자가 원인을 모르거나, 비교·확인한 사실이 없다고 답했습니다. 지금 확인한 것으로 어디까지 말할 수 있는지 한 번만 물으세요. 앞서 답한 근거나 경험, 추가 확인은 다시 요구하지 마세요.",
   예외: "사용자가 모든 경우에 적용된다고 말하면서 이유도 제시했습니다. 그 이유를 다시 묻지 말고, 기준이 통하지 않는 경우 하나를 떠올리게 하세요.",
   긴장: "사용자가 앞선 질문에 기준이 통하기 어려운 상황을 답했습니다. 같은 예외를 다시 묻지 말고, 처음 기준이 성립하는 경우와 이번에 말한 경우를 구분하는 조건 하나를 살피세요.",
 };
@@ -32,6 +33,8 @@ const normalizeQuestion = (value) =>
 
 const explanationRequest =
   /설명\s*(?:해|부탁)|예시로|예(?:시|를)\s*(?:하나\s*)?들어|(?:차이를\s*)?알려\s*(?:줘|주세요)|(?:요약|정리|비교|정의|확인)\s*해|무슨 뜻|어떤 뜻|뭐가 달라/;
+const observationNotMade =
+  /(?:비교|측정|기록|관찰|확인|검증|시험)\s*(?:하지\s*않|하진\s*않|하지는\s*않|못\s*했|한\s*적(?:은|이|도)?\s*없|해\s*보지\s*않|해\s*본\s*적(?:은|이|도)?\s*없)|(?:써|사용해|재|살펴|테스트해)\s*본\s*적(?:은|이|도)?\s*없/;
 
 function preferredFocus(latest, previousQuestion) {
   if (
@@ -44,6 +47,7 @@ function preferredFocus(latest, previousQuestion) {
     return "경험";
   if (explanationRequest.test(latest)) return "설명";
   if (
+    observationNotMade.test(latest) ||
     /기억(?:이|은)?\s*(?:안\s*나|나지\s*않)|근거(?:가|는)?\s*(?:없|부족)|구분(?:이|은)?\s*(?:안\s*되|어렵)|(?:원인|영향|어느 쪽)[^.!?]{0,20}(?:인지|건지)[^.!?]*(?:모르|확신)|(?:인지|건지)[^.!?]*(?:인지|건지)[^.!?]*(?:모르|확신)/.test(
       latest,
     )
@@ -73,7 +77,14 @@ function preferredFocus(latest, previousQuestion) {
 
 function isUsableQuestion(question, previous, focus) {
   if (!question || !/^[^?\r\n]+\?$/.test(question)) return false;
-  if (previous.has(normalizeQuestion(question))) return false;
+  if (
+    previous.some(
+      (line) =>
+        normalizeQuestion(line) === normalizeQuestion(question) ||
+        repeatsQuestion(question, line),
+    )
+  )
+    return false;
   if (/[.!。！](?:\s|[”’"']?라고)/.test(question)) return false;
   if (
     !/무엇|어떤|어떻|어디|언제|어느|왜|무슨|얼마|몇|어려운 경우/.test(question)
@@ -87,7 +98,10 @@ function isUsableQuestion(question, previous, focus) {
     return false;
   if (
     focus === "한계" &&
-    !/어디까지|어떤 점까지|말할 수 있|아직 알 수/.test(question)
+    (!/어디까지|어떤 점까지|말할 수 있|아직 알 수/.test(question) ||
+      /(?:근거|증거)(?:가|는|로)?\s*(?:무엇|어떤)|(?:비교|검증|확인)해\s*보/.test(
+        question,
+      ))
   )
     return false;
   if (focus === "경험" && !/경험|순간|장면|때였|했던 때|해 봤/.test(question))
@@ -182,14 +196,12 @@ export async function generateDialogue(ctx, history, replacedAnswer) {
   const focus =
     preferred ||
     (!content.focus || content.focus === "설명" ? "뜻" : content.focus);
-  const previous = new Set(
-    [
-      ...history.filter((m) => m.role === "assistant").map((m) => m.content),
-      replacedAnswer,
-    ]
-      .filter(Boolean)
-      .map(normalizeQuestion),
-  );
+  const previous = [
+    ...history.filter((m) => m.role === "assistant").map((m) => m.content),
+    replacedAnswer,
+  ]
+    .filter(Boolean)
+    .filter((line) => line.endsWith("?"));
   const contextualFallback = fallbackFor(focus, latest, content.anchor);
   const candidates =
     preferred && content.focus !== preferred
@@ -200,6 +212,8 @@ export async function generateDialogue(ctx, history, replacedAnswer) {
           contextualFallback,
           fallbackQuestions[focus],
         ];
+  if (focus === "한계")
+    candidates.push("지금까지의 관찰로는 아직 알 수 없는 점이 무엇인가요?");
   const question = candidates.find((item) =>
     isUsableQuestion(item, previous, focus),
   );

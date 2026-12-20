@@ -73,6 +73,28 @@ it("asks about the limits of an observation when the user has left causation ope
     "‘꽃이 피었어요’라는 점에서 지금 어디까지 말할 수 있을까요?",
   );
 });
+it.each([
+  "쓰지 않는 충전기의 대기전력을 직접 재거나 다른 가전과 비교한 적은 없어요.",
+  "제 화면에서는 구분됐지만 색각이 다른 사용자가 써 본 적은 없어요.",
+])("asks about limits after the user says %s", async (limit) => {
+  f.ctx.fetchImpl = async () =>
+    response({
+      focus: "근거",
+      text: "그 판단의 근거로 어떤 비교를 하셨나요?",
+      alternate: "어떤 관찰을 근거로 생각하셨나요?",
+    });
+  const first = await sendMessage(f.ctx, s.id, {
+    content: "이 방법이 다른 방법보다 효과적일 것 같아요.",
+    expectedRevision: 0,
+  });
+  const result = await sendMessage(f.ctx, s.id, {
+    content: limit,
+    expectedRevision: first.session.revision,
+  });
+  expect(result.messages.at(-1).content).toContain(
+    "어디까지 말할 수 있을까요?",
+  );
+});
 it("examines what changes the original rule after the user gives an exception", async () => {
   f.ctx.fetchImpl = async () =>
     response({

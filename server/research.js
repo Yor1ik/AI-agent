@@ -26,6 +26,7 @@ import {
   interviewOutput,
   researchOutput,
   synthesisOutput,
+  comparisonSynthesisOutput,
 } from "./schemas.js";
 async function runOwned(ctx, rid) {
   const r = await first(
@@ -122,6 +123,31 @@ const policySourceMissing =
 const asksForPolicyText = (question) =>
   /예외|허용 조건|금지 조건|준수|의무|조항/.test(question) &&
   /정책|규칙|규정|법률|법령|지침|가이드라인/.test(question);
+const asksForPracticalRanking = (question) =>
+  /우선순위|(?:무엇|어떤 방법|어느 쪽)(?:을|이|부터)?[^.!?]{0,16}(?:우선|먼저|더 효과적)|(?:가장|제일)\s*(?:효과적|효율적|적합)/.test(
+    question,
+  );
+
+function conditionalConclusion(comparison, valid) {
+  const opening =
+    "확인한 자료만으로는 모든 상황에 적용할 우선순위를 정하기 어렵습니다.";
+  if (!comparison) return { answer: opening, sources: [] };
+  const cases = comparison.cases.filter(({ sourceIds }) =>
+    sourceIds.every((id) => valid.has(id)),
+  );
+  return {
+    answer: [
+      opening,
+      `**비교 기준**  \n${comparison.criterion}`,
+      ...cases.map(
+        ({ condition, finding }) => `**${condition}**  \n${finding}`,
+      ),
+    ].join("\n\n"),
+    sources: cases.flatMap(({ sourceIds }) =>
+      sourceIds.map((id) => valid.get(id)),
+    ),
+  };
+}
 
 export async function interviewResearch(
   ctx,
@@ -434,6 +460,9 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
     const ordinarySuccesses = ordinarySteps.filter(
       (s) => s.status === "completed",
     );
+    const conditional =
+      !!ordinarySuccesses.length &&
+      asksForPracticalRanking(r.problem ?? r.declaration);
     const content = ordinarySuccesses.length
       ? (
           await complete(llmCtx, {
@@ -444,11 +473,12 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
                 role: "user",
                 content: JSON.stringify({
                   ...(policySteps.length ? {} : getScope(r)),
+                  ...(conditional ? { conditionalComparison: true } : {}),
                   steps: ordinarySteps,
                 }),
               },
             ],
-            schema: synthesisOutput,
+            schema: conditional ? comparisonSynthesisOutput : synthesisOutput,
           })
         ).content
       : { answer: "", sourceIds: [], uncertainties: [] };
@@ -464,6 +494,9 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
         "통합 응답이 실제 출처를 올바르게 참조하지 않았습니다.",
         502,
       );
+    const comparison = conditional
+      ? conditionalConclusion(content.comparison, valid)
+      : null;
     return await finish(
       ctx,
       r,
@@ -473,9 +506,8 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
       successes.length === current.steps.length ? "completed" : "partial",
       {
         result: {
-          ...content,
           answer: [
-            content.answer,
+            comparison?.answer ?? content.answer,
             ...policySteps.map(
               (s) =>
                 `### ${s.question}\n\n${s.result ?? "조사에서 확인하지 못했습니다."}`,
@@ -484,7 +516,8 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
             .filter(Boolean)
             .join("\n\n"),
           sourceIds: uniqueSources([
-            ...content.sourceIds.map((id) => valid.get(id)),
+            ...(comparison?.sources ??
+              content.sourceIds.map((id) => valid.get(id))),
             ...policySteps
               .filter(
                 (s) =>
@@ -496,6 +529,9 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
           uncertainties: [
             ...new Set([
               ...content.uncertainties,
+              ...(conditional
+                ? ordinarySuccesses.flatMap((s) => s.uncertainties)
+                : []),
               ...current.steps.flatMap((s) =>
                 s.uncertainties.includes(policySourceMissing)
                   ? [policySourceMissing]

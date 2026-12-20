@@ -270,6 +270,62 @@ it("preserves successful work when another question fails and synthesizes partia
   r = await advanceResearch(f.ctx, r.id, { expectedRevision: r.revision });
   expect(r.status).toBe("partial");
 });
+it("leads practical comparisons with limits and keeps only cases with matching sources", async () => {
+  let calls = 0;
+  let run = await createResearch(f.ctx, s.id, {
+    declaration:
+      "예산을 추가하지 않을 때 어떤 절약 방법부터 적용할지 우선순위를 알고 싶어요.",
+    expectedRevision: 0,
+    interview: false,
+  });
+  f.ctx.fetchImpl = async (_url, options) => {
+    if (++calls === 1)
+      return response({ questions: ["어떤 조건에서 절감량이 달라지나요?"] });
+    if (calls === 2)
+      return response(
+        {
+          answer: "비교 결과",
+          uncertainties: ["기기별 사용 시간을 확인해야 합니다."],
+        },
+        citations,
+      );
+    const scope = JSON.parse(JSON.parse(options.body).messages.at(-1).content);
+    expect(scope.conditionalComparison).toBe(true);
+    const sourceId = run.steps[0].sources[0].id;
+    return response({
+      answer: "모든 집은 대기전력부터 차단해야 합니다.",
+      sourceIds: [sourceId],
+      comparison: {
+        criterion: "같은 기간 동안 줄일 수 있는 전력량을 비교합니다.",
+        cases: [
+          {
+            condition: "대기전력이 크고 차단 시간이 긴 경우",
+            finding: "대기전력 절감량이 커질 수 있습니다.",
+            sourceIds: [sourceId],
+          },
+          {
+            condition: "자료가 없는 경우",
+            finding: "출처 없는 순위",
+            sourceIds: ["missing"],
+          },
+        ],
+      },
+    });
+  };
+  for (let i = 0; i < 3; i++)
+    run = await advanceResearch(f.ctx, run.id, {
+      expectedRevision: run.revision,
+    });
+  expect(run.status).toBe("completed");
+  expect(run.result.answer).toMatch(
+    /^확인한 자료만으로는 모든 상황에 적용할 우선순위를 정하기 어렵습니다/,
+  );
+  expect(run.result.answer).toContain("대기전력이 크고 차단 시간이 긴 경우");
+  expect(run.result.answer).not.toMatch(/모든 집|출처 없는 순위/);
+  expect(run.result.uncertainties).toContain(
+    "기기별 사용 시간을 확인해야 합니다.",
+  );
+});
 it("two tabs cannot run the same active step twice", async () => {
   let calls = 0,
     resolve,

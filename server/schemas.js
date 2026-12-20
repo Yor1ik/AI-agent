@@ -25,6 +25,20 @@ export const synthesisOutput = z.object({
   sourceIds: z.array(z.string()),
   uncertainties: z.array(z.string()).default([]),
 });
+export const comparisonSynthesisOutput = synthesisOutput.extend({
+  comparison: z
+    .object({
+      criterion: text,
+      cases: z.array(
+        z.object({
+          condition: text,
+          finding: text,
+          sourceIds: z.array(z.string()).min(1),
+        }),
+      ),
+    })
+    .optional(),
+});
 export const edgeType = z.enum([
   "구체화",
   "근거",
