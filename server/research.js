@@ -370,7 +370,17 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
           })
         : [];
       const missingPolicy = policyTextRequired && !evidence.length;
-      const answer = missingPolicy ? policySourceMissing : content.answer;
+      const answer = evidence.length
+        ? [
+            "검색 응답에서 인용한 문구입니다. 실제 적용 대상과 세부 절차는 각 원문에서 확인할 수 있습니다.",
+            ...evidence.map(
+              ({ source, excerpt }) =>
+                `**${source.title}**\n\n> ${excerpt.trim().replace(/\s+/g, " ")}`,
+            ),
+          ].join("\n\n")
+        : missingPolicy
+          ? policySourceMissing
+          : content.answer;
       const savedSources = evidence.length
         ? uniqueSources(evidence.map(({ source }) => source))
         : sources;
@@ -415,25 +425,38 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
         "완료된 자료 조사가 없습니다. 실패한 질문을 재시도해 주세요.",
         409,
       );
-    const { content } = await complete(llmCtx, {
-      purpose: "synthesize",
-      messages: [
-        { role: "system", content: synthesisPrompt },
-        {
-          role: "user",
-          content: JSON.stringify({
-            ...getScope(r),
-            steps: current.steps,
-          }),
-        },
-      ],
-      schema: synthesisOutput,
-    });
+    const policySteps = current.steps.filter((s) =>
+      asksForPolicyText(s.question),
+    );
+    const ordinarySteps = current.steps.filter(
+      (s) => !asksForPolicyText(s.question),
+    );
+    const ordinarySuccesses = ordinarySteps.filter(
+      (s) => s.status === "completed",
+    );
+    const content = ordinarySuccesses.length
+      ? (
+          await complete(llmCtx, {
+            purpose: "synthesize",
+            messages: [
+              { role: "system", content: synthesisPrompt },
+              {
+                role: "user",
+                content: JSON.stringify({
+                  ...(policySteps.length ? {} : getScope(r)),
+                  steps: ordinarySteps,
+                }),
+              },
+            ],
+            schema: synthesisOutput,
+          })
+        ).content
+      : { answer: "", sourceIds: [], uncertainties: [] };
     const valid = new Map(
-      successes.flatMap((s) => s.sources.map((x) => [x.id, x])),
+      ordinarySuccesses.flatMap((s) => s.sources.map((x) => [x.id, x])),
     );
     if (
-      !content.sourceIds.length ||
+      (ordinarySuccesses.length && !content.sourceIds.length) ||
       content.sourceIds.some((sid) => !valid.has(sid))
     )
       throw new AppError(
@@ -451,9 +474,25 @@ export async function advanceResearch(ctx, rid, { expectedRevision }) {
       {
         result: {
           ...content,
-          sourceIds: uniqueSources(
-            content.sourceIds.map((id) => valid.get(id)),
-          ).map(({ id }) => id),
+          answer: [
+            content.answer,
+            ...policySteps.map(
+              (s) =>
+                `### ${s.question}\n\n${s.result ?? "조사에서 확인하지 못했습니다."}`,
+            ),
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+          sourceIds: uniqueSources([
+            ...content.sourceIds.map((id) => valid.get(id)),
+            ...policySteps
+              .filter(
+                (s) =>
+                  s.status === "completed" &&
+                  !s.uncertainties.includes(policySourceMissing),
+              )
+              .flatMap((s) => s.sources),
+          ]).map(({ id }) => id),
           uncertainties: [
             ...new Set([
               ...content.uncertainties,

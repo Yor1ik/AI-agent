@@ -121,6 +121,43 @@ it("withholds a policy conclusion when a cited original policy is missing", asyn
   expect(run.steps[1].result).toContain("공식 정책 원문을 확인하지 못했습니다");
   expect(run.steps[1].result).not.toContain("면제됩니다");
 });
+it("keeps cited policy wording separate from a model's added requirements", async () => {
+  const url = "https://example.gov/student-device-policy";
+  const excerpt = "학교가 허용하는 경우 보조기기를 사용할 수 있다.";
+  let calls = 0;
+  f.ctx.fetchImpl = async () => {
+    if (++calls === 1)
+      return response({
+        questions: ["학교 스마트기기 정책의 예외는 무엇인가요?"],
+      });
+    return response(
+      {
+        answer: "보호자 동의서를 반드시 내야 합니다.",
+        policyEvidence: [{ url, excerpt }],
+      },
+      [
+        {
+          type: "url_citation",
+          url_citation: { url, title: "학교 공식 지침" },
+        },
+      ],
+    );
+  };
+  let run = await createResearch(f.ctx, s.id, {
+    declaration: "스마트기기 정책의 예외",
+    interview: false,
+    expectedRevision: 0,
+  });
+  for (let i = 0; i < 3; i++)
+    run = await advanceResearch(f.ctx, run.id, {
+      expectedRevision: run.revision,
+    });
+  expect(run.status).toBe("completed");
+  expect(calls).toBe(2);
+  expect(run.result.answer).toContain(excerpt);
+  expect(run.result.answer).not.toContain("보호자 동의서");
+  expect(run.result.sourceIds).toEqual([run.steps[0].sources[0].id]);
+});
 it("uses the dialogue to interview the user and researches only after problem confirmation", async () => {
   const inputs = [];
   f.ctx.fetchImpl = async (_url, options) => {
